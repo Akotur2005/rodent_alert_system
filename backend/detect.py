@@ -13,13 +13,13 @@ from ultralytics import YOLO
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 MODEL_PATH = os.path.join(BASE_DIR, "models", "rodent_best.pt")
-FALLBACK_PATH = os.path.join(BASE_DIR, "public", "models", "yolov8n.pt")
+FALLBACK_PATH = os.path.join(BASE_DIR, "models", "yolov8n.pt")
 
 model_path = MODEL_PATH if os.path.exists(MODEL_PATH) else FALLBACK_PATH
 model = YOLO(model_path)
 
 
-def nms_boxes(boxes_list, iou_thresh=0.20):
+def nms_boxes(boxes_list, iou_thresh=0.55):
     """Suppresses duplicate bounding boxes on the same rodent."""
     if not boxes_list:
         return []
@@ -53,7 +53,7 @@ def nms_boxes(boxes_list, iou_thresh=0.20):
     return selected
 
 
-def detect_rodent(image_path, threshold=0.45):
+def detect_rodent(image_path, threshold=0.35):
     if not os.path.exists(image_path):
         print(f"Error: File not found: {image_path}")
         return
@@ -63,12 +63,13 @@ def detect_rodent(image_path, threshold=0.45):
     print(f"🤖 YOLO Model: {os.path.basename(model_path)}")
     print(f"==================================================")
 
-    # iou=0.30 suppresses duplicate proposals
-    results = model(image_path, conf=threshold, iou=0.30)
-    first_res = results[0]
+    # iou=0.60 suppresses duplicate proposals while keeping adjacent rats separate
+    results = model(image_path, conf=threshold, iou=0.60)
+    first_res = next(iter(results), None)
+    boxes = getattr(first_res, "boxes", None) or []
 
     raw_rodents = []
-    for box in first_res.boxes:
+    for box in boxes:
         cls_id = int(box.cls[0])
         cls_name = model.names[cls_id].lower()
         conf = float(box.conf[0])
@@ -90,7 +91,7 @@ def detect_rodent(image_path, threshold=0.45):
             })
 
     # Apply NMS de-duplication
-    rodents = nms_boxes(raw_rodents, iou_thresh=0.20)
+    rodents = nms_boxes(raw_rodents, iou_thresh=0.55)
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
     if rodents:
@@ -101,7 +102,6 @@ def detect_rodent(image_path, threshold=0.45):
         print(f"🕒 Timestamp: {timestamp}")
         print(f"\n🔔 [AUTOMATED ALARM DISPATCHED]:")
         print("   ✉️  Email alert sent to the configured recipient")
-        print("   📱 SMS alert sent to the configured recipient")
     else:
         print(f"\n✅ RESULT: NO RODENT DETECTED")
         print(f"🕒 Timestamp: {timestamp}")

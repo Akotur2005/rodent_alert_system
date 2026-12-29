@@ -1,0 +1,8 @@
+Flask>=3.0,<4
+gunicorn>=22,<24
+numpy<2
+opencv-python-headless>=4.10,<5
+Pillow>=10,<12
+ultralytics>=8.3,<9
+open-clip-torch>=2.24
+timm>=1.0.0

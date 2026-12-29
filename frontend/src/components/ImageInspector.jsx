@@ -226,7 +226,7 @@ export default function ImageInspector({
               Surveillance Camera Image Feeds & Test Samples
             </h3>
             <p className="text-xs text-slate-400">
-              Select verified security camera snapshots or upload your own photo for automated rodent analysis.
+              Choose a sample image or upload your own photo for automated rodent analysis.
             </p>
           </div>
           

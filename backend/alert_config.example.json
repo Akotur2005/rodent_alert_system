@@ -1,0 +1,9 @@
+{
+  "to_email": "",
+  "smtp_enabled": false,
+  "smtp_server": "smtp.gmail.com",
+  "smtp_port": 587,
+  "smtp_user": "",
+  "smtp_password": "",
+  "from_email": ""
+}

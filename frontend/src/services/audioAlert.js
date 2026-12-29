@@ -6,7 +6,7 @@ class AudioAlertService {
     this.activeOscillators = [];
     this.isAlarmRunning = false;
     this.volume = 0.85;
-    this.audioElement = null;
+    this.alarmTimeout = null;
   }
 
   initContext() {
@@ -21,15 +21,6 @@ class AudioAlertService {
       this.ctx.resume();
     }
 
-    // Pre-load audio element
-    if (!this.audioElement) {
-      try {
-        this.audioElement = new Audio('/siren.wav');
-        this.audioElement.volume = this.volume;
-      } catch (e) {
-        console.warn('Failed to preload siren.wav:', e);
-      }
-    }
   }
 
   setMuted(muted) {
@@ -41,36 +32,16 @@ class AudioAlertService {
 
   setVolume(vol) {
     this.volume = Math.max(0, Math.min(1, vol));
-    if (this.audioElement) {
-      this.audioElement.volume = this.volume;
-    }
   }
 
   // Play a loud emergency alarm siren
   triggerRodentAlarm(durationSeconds = 3.0) {
     if (this.isMuted) return;
 
+    clearTimeout(this.alarmTimeout);
     this.isAlarmRunning = true;
     this.initContext();
 
-    // 1. Play real siren WAV audio file (Highest reliability)
-    try {
-      if (!this.audioElement) {
-        this.audioElement = new Audio('/siren.wav');
-      }
-      this.audioElement.volume = this.volume;
-      this.audioElement.currentTime = 0;
-      const playPromise = this.audioElement.play();
-      if (playPromise !== undefined) {
-        playPromise.catch((err) => {
-          console.warn('HTML5 Audio autoplay restricted, using Web Audio synthesizer:', err);
-        });
-      }
-    } catch (e) {
-      console.warn('Audio element error:', e);
-    }
-
-    // 2. Play Web Audio API Dual-Tone Oscillator Siren (Synthesizer backup)
     try {
       if (this.ctx) {
         const now = this.ctx.currentTime;
@@ -81,7 +52,7 @@ class AudioAlertService {
         osc1.type = 'sawtooth';
         osc2.type = 'square';
 
-        const wobbleRounds = Math.floor(durationSeconds * 3);
+        const wobbleRounds = Math.ceil(durationSeconds * 3);
         for (let i = 0; i < wobbleRounds; i++) {
           const t = now + (i * 0.33);
           osc1.frequency.setValueAtTime(800, t);
@@ -105,25 +76,19 @@ class AudioAlertService {
         osc2.start(now);
         osc1.stop(now + durationSeconds);
         osc2.stop(now + durationSeconds);
-
         this.activeOscillators = [osc1, osc2];
       }
     } catch (e) {
       console.warn('Web Audio synth error:', e);
     }
 
-    setTimeout(() => {
-      this.isAlarmRunning = false;
-      this.activeOscillators = [];
-    }, durationSeconds * 1000);
+    this.alarmTimeout = setTimeout(() => this.stopAlarm(), durationSeconds * 1000);
   }
 
   stopAlarm() {
+    clearTimeout(this.alarmTimeout);
+    this.alarmTimeout = null;
     try {
-      if (this.audioElement) {
-        this.audioElement.pause();
-        this.audioElement.currentTime = 0;
-      }
       this.activeOscillators.forEach((osc) => {
         try { osc.stop(); } catch (_) {}
       });

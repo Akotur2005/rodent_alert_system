@@ -107,7 +107,7 @@ export default function IncidentLog({
           <h4 className="text-sm font-semibold text-white">No Incidents Found</h4>
           <p className="text-xs text-slate-400 mt-1 max-w-sm mx-auto">
             {incidents.length === 0
-              ? 'When rodents are detected on surveillance cameras or images, intrusion alert records will appear here automatically.'
+              ? 'When rodents are detected in uploaded images, alert records will appear here automatically.'
               : 'No incidents match the active filter criteria.'}
           </p>
         </div>

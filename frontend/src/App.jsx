@@ -1,21 +1,19 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
+  Shield,
   ShieldAlert,
-  ShieldCheck,
-  Camera,
   Upload,
   Bell,
   Mail,
-  Phone,
   BarChart3,
+  CalendarDays,
+  Clock3,
   History,
   RefreshCw,
   Trash2,
   Edit2,
   CheckCircle2,
   AlertTriangle,
-  Play,
-  Square,
   RotateCcw,
   FileImage,
   Volume2,
@@ -24,21 +22,19 @@ import {
 import { audioAlert } from './services/audioAlert';
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState('upload'); // 'upload' | 'camera'
   const [uploadedImage, setUploadedImage] = useState(null);
   const [uploadedFileName, setUploadedFileName] = useState('');
+  const [chartMode, setChartMode] = useState('hourly');
 
   // Detection states
   const [isScanning, setIsScanning] = useState(false);
   const [detectionResult, setDetectionResult] = useState(null);
   const [backendOnline, setBackendOnline] = useState(false);
+  const [backendModelType, setBackendModelType] = useState('');
+  const [backendModelFile, setBackendModelFile] = useState('');
 
-  // Live Camera states
-  const [isCameraActive, setIsCameraActive] = useState(false);
-  const [cameraStream, setCameraStream] = useState(null);
-  const videoRef = useRef(null);
   const canvasRef = useRef(null);
-  const scanIntervalRef = useRef(null);
+  const imgRef = useRef(null);
   const fileInputRef = useRef(null);
 
   // History & stats
@@ -47,31 +43,19 @@ export default function App() {
     total_detected: 0,
     total_scans: 0,
     last_detected_time: 'None Yet',
-    hourly_chart: []
+    hourly_chart: [],
+    daily_chart: []
   });
 
   const [contacts, setContacts] = useState({
     to_email: '',
-    to_phone: '',
     smtp_user: '',
     has_smtp_password: false,
-    smtp_configured: false,
-    sms_configured: false,
-    twilio_account_sid: '',
-    has_twilio_auth_token: false,
-    whatsapp_phone: '',
-    twilio_whatsapp_from: '',
-    whatsapp_configured: false
+    smtp_configured: false
   });
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [editEmail, setEditEmail] = useState('');
-  const [editPhone, setEditPhone] = useState('');
-  const [editSmtpUser, setEditSmtpUser] = useState('');
   const [editSmtpPassword, setEditSmtpPassword] = useState('');
-  const [editTwilioAccountSid, setEditTwilioAccountSid] = useState('');
-  const [editTwilioAuthToken, setEditTwilioAuthToken] = useState('');
-  const [editWhatsappPhone, setEditWhatsappPhone] = useState('');
-  const [editTwilioWhatsappFrom, setEditTwilioWhatsappFrom] = useState('');
   const [alertNotice, setAlertNotice] = useState(null);
 
   // Fetch initial data
@@ -85,9 +69,14 @@ export default function App() {
     try {
       const healthRes = await fetch('/api/health');
       if (healthRes.ok) {
+        const healthData = await healthRes.json();
         setBackendOnline(true);
+        setBackendModelType(healthData.model_type || 'Model type unavailable');
+        setBackendModelFile(healthData.model_file || 'Model file unavailable');
       } else {
         setBackendOnline(false);
+        setBackendModelType('');
+        setBackendModelFile('');
       }
 
       const configRes = await fetch('/api/config');
@@ -109,6 +98,8 @@ export default function App() {
       }
     } catch (err) {
       setBackendOnline(false);
+      setBackendModelType('');
+      setBackendModelFile('');
     }
   };
 
@@ -124,7 +115,7 @@ export default function App() {
       const data = await res.json();
       setDetectionResult(data);
       fetchBackendData();
-      drawBoxesOnCanvas(data.detections || []);
+      drawBoxesOnCanvas(data.detections || [], data.image_width, data.image_height);
 
       // TRIGGER AUDIBLE SIREN ALARM & NOTIFICATION IF RODENT DETECTED
       if (data.has_rodent) {
@@ -132,28 +123,20 @@ export default function App() {
 
         if (data.alarm_status) {
           const em = data.alarm_status.email;
-          const whatsapp = data.alarm_status.whatsapp;
-          const sms = data.alarm_status.sms;
-          let bannerMsg = `🚨 RODENT DETECTED! Siren Sounding! `;
+          let bannerMsg = 'Rodent detected. Siren activated. ';
           if (em?.status === 'sent') {
-            bannerMsg += `✅ Email sent! `;
+            bannerMsg += 'Email alert sent.';
           } else if (em?.status === 'error') {
-            bannerMsg += `⚠️ Email error: ${em.detail} `;
+            bannerMsg += `Email delivery failed: ${em.detail}`;
+          } else if (em?.status === 'simulated') {
+            bannerMsg += 'Email alert simulated; configure SMTP for delivery.';
           }
-          if (whatsapp?.status === 'sent') {
-            bannerMsg += `✅ WhatsApp alert sent! `;
-          } else if (whatsapp?.status === 'error') {
-            bannerMsg += `⚠️ WhatsApp error: ${whatsapp.detail} `;
-          }
-          if (sms?.status === 'sent') {
-            bannerMsg += `✅ SMS sent to ${data.alarm_status.sent_to_phone}!`;
-          }
-          setAlertNotice(bannerMsg);
+          setAlertNotice({ message: bannerMsg, type: 'danger' });
           setTimeout(() => setAlertNotice(null), 10000);
         }
 
         if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-          new Notification('🚨 RODENT DETECTED ALERT!', {
+          new Notification('Rodent detected', {
             body: `Rodent spotted with ${data.confidence}% confidence! Check surveillance dashboard.`,
             icon: '/models/favicon.ico'
           });
@@ -168,84 +151,67 @@ export default function App() {
     }
   };
 
-  // Draw bounding boxes on overlay canvas
-  const drawBoxesOnCanvas = (detections = []) => {
+  // Draw bounding boxes on overlay canvas scaled to match object-fit: contain image dimensions
+  const drawBoxesOnCanvas = (detections = [], imgWidth = null, imgHeight = null) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+
+    const boxW = canvas.clientWidth || 640;
+    const boxH = canvas.clientHeight || 480;
+    if (canvas.width !== boxW) canvas.width = boxW;
+    if (canvas.height !== boxH) canvas.height = boxH;
+
     const ctx = canvas.getContext('2d');
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
     if (detections.length === 0) return;
 
+    const natW = imgRef.current?.naturalWidth || imgWidth || boxW;
+    const natH = imgRef.current?.naturalHeight || imgHeight || boxH;
+    const scale = Math.min(boxW / natW, boxH / natH);
+    const offsetX = (boxW - natW * scale) / 2;
+    const offsetY = (boxH - natH * scale) / 2;
+
     detections.forEach((det) => {
       const { x, y, width, height } = det.bbox;
+      const dx = offsetX + x * scale;
+      const dy = offsetY + y * scale;
+      const dw = width * scale;
+      const dh = height * scale;
+
       // Draw single clean red rodent bounding box
       ctx.strokeStyle = '#dc2626';
       ctx.lineWidth = 3;
-      ctx.strokeRect(x, y, width, height);
+      ctx.strokeRect(dx, dy, dw, dh);
 
-      // Label background
-      const label = `🚨 Rodent: ${det.confidence}%`;
-      ctx.font = 'bold 15px sans-serif';
+      // Label background (kept inside canvas if box touches top edge)
+      const shortClass = det.class && det.class !== 'Rodent (Mouse/Rat)' ? det.class : 'Rodent';
+      const label = `${shortClass}: ${det.confidence}%`;
+      ctx.font = 'bold 14px sans-serif';
       const textWidth = ctx.measureText(label).width;
+      const labelY = dy >= 24 ? dy - 24 : dy;
 
       ctx.fillStyle = '#dc2626';
-      ctx.fillRect(x, Math.max(0, y - 24), textWidth + 12, 24);
+      ctx.fillRect(dx, labelY, textWidth + 12, 24);
 
       ctx.fillStyle = '#ffffff';
-      ctx.fillText(label, x + 6, Math.max(16, y - 6));
+      ctx.fillText(label, dx + 6, labelY + 17);
     });
   };
 
-  // Start Live Webcam
-  const startCamera = async () => {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { width: { ideal: 640 }, height: { ideal: 480 } },
-        audio: false
-      });
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        videoRef.current.play();
-        setCameraStream(stream);
-        setIsCameraActive(true);
-
-        // Frame capture every 3 seconds
-        scanIntervalRef.current = setInterval(captureAndScanFrame, 3000);
+  useEffect(() => {
+    const handleResize = () => {
+      if (detectionResult) {
+        drawBoxesOnCanvas(
+          detectionResult.detections || [],
+          detectionResult.image_width,
+          detectionResult.image_height
+        );
       }
-    } catch (err) {
-      alert('Could not access webcam: ' + err.message);
-    }
-  };
-
-  const stopCamera = () => {
-    if (cameraStream) {
-      cameraStream.getTracks().forEach((track) => track.stop());
-      setCameraStream(null);
-    }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
-    }
-    if (scanIntervalRef.current) {
-      clearInterval(scanIntervalRef.current);
-    }
-    setIsCameraActive(false);
-  };
-
-  const captureAndScanFrame = () => {
-    if (!videoRef.current) return;
-    const video = videoRef.current;
-    if (video.readyState < 2) return;
-
-    const tempCanvas = document.createElement('canvas');
-    tempCanvas.width = video.videoWidth || 640;
-    tempCanvas.height = video.videoHeight || 480;
-    const ctx = tempCanvas.getContext('2d');
-    ctx.drawImage(video, 0, 0, tempCanvas.width, tempCanvas.height);
-
-    const base64 = tempCanvas.toDataURL('image/jpeg', 0.8);
-    runDetectionOnBase64(base64, 'Live Webcam Feed');
-  };
+    };
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, [detectionResult]);
 
   // Handle image upload from user
   const handleFileUpload = (e) => {
@@ -253,6 +219,8 @@ export default function App() {
     const file = e.target.files?.[0];
     if (file) {
       setUploadedFileName(file.name);
+      setDetectionResult(null);
+      drawBoxesOnCanvas([]);
       const reader = new FileReader();
       reader.onload = (uploadEvt) => {
         const b64 = uploadEvt.target.result;
@@ -276,14 +244,15 @@ export default function App() {
             total_detected: 0,
             total_scans: 0,
             last_detected_time: 'None Yet',
-            hourly_chart: []
+            hourly_chart: [],
+            daily_chart: []
           });
           const canvas = canvasRef.current;
           if (canvas) {
             const ctx = canvas.getContext('2d');
             ctx.clearRect(0, 0, canvas.width, canvas.height);
           }
-          setAlertNotice('Count and history have been successfully reset to 0.');
+          setAlertNotice({ message: 'Detection counts and history have been reset.', type: 'success' });
           setTimeout(() => setAlertNotice(null), 4000);
           fetchBackendData();
         }
@@ -293,32 +262,19 @@ export default function App() {
     }
   };
 
-  // Send a test email without triggering phone alerts or the siren.
+  // Send a test email without triggering the siren.
   const handleTestEmail = async () => {
     try {
       const res = await fetch('/api/test-email', { method: 'POST' });
       const data = await res.json();
-      const msg = data.email?.status === 'sent'
-        ? `✅ Test email sent to ${data.target_email}.`
-        : `⚠️ Email test failed: ${data.email?.detail || 'Check the backend configuration and logs.'}`;
-      setAlertNotice(msg);
+      const emailSent = data.email?.status === 'sent';
+      const msg = emailSent
+        ? `Test email sent to ${data.target_email}.`
+        : `Email test failed: ${data.email?.detail || 'Check the backend configuration and logs.'}`;
+      setAlertNotice({ message: msg, type: emailSent ? 'success' : 'warning' });
       setTimeout(() => setAlertNotice(null), 8000);
     } catch (err) {
       alert('Failed to test email alert: ' + err.message);
-    }
-  };
-
-  const handleTestWhatsApp = async () => {
-    try {
-      const res = await fetch('/api/test-whatsapp', { method: 'POST' });
-      const data = await res.json();
-      const msg = data.whatsapp?.status === 'sent'
-        ? '✅ Test WhatsApp message accepted by Twilio.'
-        : `⚠️ WhatsApp test failed: ${data.whatsapp?.detail || 'Check Twilio credentials, sender, recipient, and backend logs.'}`;
-      setAlertNotice(msg);
-      setTimeout(() => setAlertNotice(null), 8000);
-    } catch (err) {
-      alert('Failed to test WhatsApp alert: ' + err.message);
     }
   };
 
@@ -331,20 +287,14 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           to_email: editEmail,
-          to_phone: editPhone,
-          smtp_user: editSmtpUser,
-          smtp_password: editSmtpPassword,
-          twilio_account_sid: editTwilioAccountSid,
-          twilio_auth_token: editTwilioAuthToken,
-          whatsapp_phone: editWhatsappPhone,
-          twilio_whatsapp_from: editTwilioWhatsappFrom
+          smtp_password: editSmtpPassword
         })
       });
       if (res.ok) {
         const resData = await res.json();
         setContacts((prev) => ({ ...prev, ...resData.config }));
         setIsEditModalOpen(false);
-        setAlertNotice('✅ Alert configuration saved! Email, phone & Twilio WhatsApp settings updated.');
+        setAlertNotice({ message: 'Email alert configuration saved.', type: 'success' });
         setTimeout(() => setAlertNotice(null), 4500);
       }
     } catch (err) {
@@ -352,55 +302,54 @@ export default function App() {
     }
   };
 
-  const maxChartCount = Math.max(1, ...(stats.hourly_chart || []).map((d) => d.count));
+  const chartData = chartMode === 'hourly' ? stats.hourly_chart || [] : stats.daily_chart || [];
+  const maxChartCount = Math.max(1, ...chartData.map((item) => item.count));
 
   return (
     <div className="app-container">
-      {/* Student Project Academic Header */}
-      <header className="student-header">
+      {/* System header */}
+      <header className="system-header">
         <div className="header-title-box">
           <h1>
-            🐀 Rodent Detection & Alert System
-            <span className="header-badge">College Project</span>
+            <span className="brand-mark"><Shield size={23} strokeWidth={2.2} /></span>
+            Rodent Sentinel
           </h1>
-          <p>
-            Automated Vision Pipeline with Python YOLOv8 & Real-Time Email/SMS Alarms
-          </p>
+          <p>Detection, alerting, and incident monitoring</p>
         </div>
 
         <div className="header-meta">
-          <div className="meta-pill">
+          <div className={`meta-pill service-status ${backendOnline ? 'online' : 'offline'}`}>
             <span
               className="dot"
               style={{ backgroundColor: backendOnline ? '#22c55e' : '#ef4444' }}
             />
-            <span>{backendOnline ? 'Python Backend Online (Port 5001)' : 'Backend Offline'}</span>
+            <span>Detection service</span>
+            <strong>{backendOnline ? 'Online' : 'Offline'}</strong>
           </div>
 
-          <div className="meta-pill">
-            <span>Model: <strong>YOLOv8 Rodent (Strict NMS)</strong></span>
+          <div
+            className="meta-pill model-status"
+            title={backendOnline ? backendModelType : 'Model information is available when the backend connects'}
+          >
+            <span className="model-label">Active model</span>
+            <strong>{backendOnline ? backendModelType || 'Loading…' : 'Unavailable'}</strong>
+            {backendOnline && <span className="model-file">{backendModelFile}</span>}
           </div>
 
-          <button onClick={handleResetCounts} className="btn btn-outline btn-sm" title="Reset all counts to 0">
+          <button onClick={handleResetCounts} className="btn btn-header-reset btn-sm" title="Reset all counts to 0">
             <RotateCcw size={13} />
-            Reset Count
+            Reset data
           </button>
         </div>
       </header>
 
-      {/* Pre-defined Alert Contacts Bar */}
+      {/* Email Alert Configuration */}
       <div className="contacts-bar">
         <div className="contacts-info">
           <div className="contact-item">
             <Mail size={16} className="text-primary" />
-            <span className="contact-label">Pre-defined Alarm Email:</span>
+            <span className="contact-label">Alert recipient</span>
             <span className="contact-value">{contacts.to_email}</span>
-          </div>
-
-          <div className="contact-item">
-            <Phone size={16} className="text-primary" />
-            <span className="contact-label">Pre-defined Alarm Phone:</span>
-            <span className="contact-value">{contacts.to_phone}</span>
           </div>
         </div>
 
@@ -408,27 +357,21 @@ export default function App() {
           <button
             onClick={() => {
               setEditEmail(contacts.to_email || '');
-              setEditPhone(contacts.to_phone || '');
-              setEditSmtpUser(contacts.smtp_user || contacts.to_email || '');
               setEditSmtpPassword('');
-              setEditTwilioAccountSid(contacts.twilio_account_sid || '');
-              setEditTwilioAuthToken('');
-              setEditWhatsappPhone(contacts.whatsapp_phone || '');
-              setEditTwilioWhatsappFrom(contacts.twilio_whatsapp_from || 'whatsapp:+14155238886');
               setIsEditModalOpen(true);
             }}
             className="btn btn-outline btn-sm"
-            title="Edit Pre-defined Contacts & Gmail Credentials"
+            title="Edit recipient and SMTP credentials"
           >
             <Edit2 size={13} />
-            Edit Contacts
+            Email settings
           </button>
 
           <button
             onClick={() => {
               audioAlert.initContext();
               audioAlert.triggerRodentAlarm(3);
-              setAlertNotice('🚨 Audible Siren Alarm is playing!');
+              setAlertNotice({ message: 'Siren test is active.', type: 'info' });
               setTimeout(() => setAlertNotice(null), 3500);
             }}
             className="btn btn-danger btn-sm"
@@ -443,30 +386,15 @@ export default function App() {
             Test Email Alert
           </button>
 
-          <button onClick={handleTestWhatsApp} className="btn btn-primary btn-sm">
-            <Bell size={13} />
-            Test WhatsApp Alert
-          </button>
         </div>
       </div>
 
       {alertNotice && (
-        <div
-          style={{
-            background: '#ecfdf5',
-            border: '1px solid #a7f3d0',
-            color: '#065f46',
-            padding: '10px 16px',
-            borderRadius: '8px',
-            marginBottom: '20px',
-            fontSize: '0.9rem',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px'
-          }}
-        >
-          <CheckCircle2 size={18} />
-          <span>{alertNotice}</span>
+        <div className={`system-notice ${alertNotice.type}`} role="status">
+          {alertNotice.type === 'danger' || alertNotice.type === 'warning'
+            ? <AlertTriangle size={18} />
+            : <CheckCircle2 size={18} />}
+          <span>{alertNotice.message}</span>
         </div>
       )}
 
@@ -477,9 +405,9 @@ export default function App() {
             <ShieldAlert size={26} />
           </div>
           <div className="stat-data">
-            <h3>How Many Detected</h3>
+            <h3>Rodents detected</h3>
             <div className="stat-number">{stats.total_detected}</div>
-            <div className="stat-sub">Total unique rodents confirmed</div>
+            <div className="stat-sub">Confirmed detections</div>
           </div>
         </div>
 
@@ -488,9 +416,9 @@ export default function App() {
             <RefreshCw size={26} />
           </div>
           <div className="stat-data">
-            <h3>Total Scans Executed</h3>
+            <h3>Images analyzed</h3>
             <div className="stat-number">{stats.total_scans}</div>
-            <div className="stat-sub">Images processed by YOLO</div>
+            <div className="stat-sub">Total scans processed</div>
           </div>
         </div>
 
@@ -499,7 +427,7 @@ export default function App() {
             {detectionResult?.has_rodent ? <AlertTriangle size={26} /> : <CheckCircle2 size={26} />}
           </div>
           <div className="stat-data">
-            <h3>Current Status</h3>
+            <h3>Latest scan</h3>
             <div
               className="stat-number"
               style={{
@@ -535,18 +463,18 @@ export default function App() {
         </div>
       </div>
 
-      {/* Main Workspace: Left: User Image Upload / Camera, Right: Bar Chart */}
+      {/* Main workspace */}
       <div className="main-workspace">
-        {/* Left Column: Rodent Scanner (User photo input) */}
+        {/* Image scanner */}
         <div className="card">
           <div className="card-header">
             <h2>
-              <Camera size={18} />
-              Rodent Detection Scanner
+              <FileImage size={18} />
+              Image detection
             </h2>
 
             <div style={{ display: 'flex', gap: '8px' }}>
-              {uploadedImage && activeTab === 'upload' && (
+              {uploadedImage && (
                 <button
                   onClick={() => runDetectionOnBase64(uploadedImage, uploadedFileName)}
                   disabled={isScanning}
@@ -560,54 +488,23 @@ export default function App() {
           </div>
 
           <div className="card-body">
-            {/* Mode selection tabs */}
-            <div className="tab-row">
-              <button
-                onClick={() => {
-                  stopCamera();
-                  setActiveTab('upload');
-                }}
-                className={`tab-btn ${activeTab === 'upload' ? 'active' : ''}`}
-              >
-                <Upload size={15} />
-                Upload Your Photo
-              </button>
-
-              <button
-                onClick={() => {
-                  setActiveTab('camera');
-                  startCamera();
-                }}
-                className={`tab-btn ${activeTab === 'camera' ? 'active' : ''}`}
-              >
-                <Camera size={15} />
-                Live Camera Feed
-              </button>
-            </div>
-
-            {/* Viewport Box */}
             <div className="viewport-box">
-              {activeTab === 'camera' ? (
-                <>
-                  <video
-                    ref={videoRef}
-                    playsInline
-                    muted
-                    className="viewport-media"
-                    style={{ display: isCameraActive ? 'block' : 'none' }}
-                  />
-                  {!isCameraActive && (
-                    <div className="viewport-placeholder">
-                      <Camera size={42} />
-                      <p>Webcam stream is currently stopped.</p>
-                      <button onClick={startCamera} className="btn btn-primary btn-sm" style={{ marginTop: '10px' }}>
-                        <Play size={14} /> Start Camera
-                      </button>
-                    </div>
-                  )}
-                </>
-              ) : uploadedImage ? (
-                <img src={uploadedImage} alt="User Upload" className="viewport-media" />
+              {uploadedImage ? (
+                <img
+                  ref={imgRef}
+                  src={uploadedImage}
+                  alt="User Upload"
+                  className="viewport-media"
+                  onLoad={() => {
+                    if (detectionResult) {
+                      drawBoxesOnCanvas(
+                        detectionResult.detections || [],
+                        detectionResult.image_width,
+                        detectionResult.image_height
+                      );
+                    }
+                  }}
+                />
               ) : (
                 <div
                   className="viewport-placeholder"
@@ -633,52 +530,26 @@ export default function App() {
               />
             </div>
 
-            {/* Upload file controls */}
-            {activeTab === 'upload' && (
-              <div style={{ marginTop: '16px' }}>
-                <input
-                  type="file"
-                  ref={fileInputRef}
-                  accept="image/*"
-                  onChange={handleFileUpload}
-                  style={{ display: 'none' }}
-                />
-
-                <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-                  <button
-                    onClick={() => fileInputRef.current?.click()}
-                    className="btn btn-primary"
-                  >
-                    <Upload size={16} />
-                    Select & Insert Photo
-                  </button>
-
-                  {uploadedFileName && (
-                    <span style={{ fontSize: '0.85rem', color: '#475569' }}>
-                      Selected: <strong>{uploadedFileName}</strong>
-                    </span>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* Camera controls */}
-            {activeTab === 'camera' && (
-              <div style={{ marginTop: '12px', display: 'flex', gap: '8px', alignItems: 'center' }}>
-                {isCameraActive ? (
-                  <button onClick={stopCamera} className="btn btn-danger btn-sm">
-                    <Square size={14} /> Stop Camera
-                  </button>
-                ) : (
-                  <button onClick={startCamera} className="btn btn-primary btn-sm">
-                    <Play size={14} /> Start Camera
-                  </button>
-                )}
-                <button onClick={captureAndScanFrame} className="btn btn-outline btn-sm">
-                  Scan Frame Now
-                </button>
-              </div>
-            )}
+            <div className="upload-actions">
+              <input
+                type="file"
+                ref={fileInputRef}
+                accept="image/*"
+                onChange={handleFileUpload}
+                style={{ display: 'none' }}
+              />
+              <button
+                onClick={() => fileInputRef.current?.click()}
+                className="btn btn-primary"
+                disabled={isScanning}
+              >
+                <Upload size={16} />
+                {uploadedImage ? 'Choose another image' : 'Select an image'}
+              </button>
+              <span className="selected-file">
+                {uploadedFileName || 'JPG, PNG, or WEBP'}
+              </span>
+            </div>
 
             {/* WORKFLOW DETECTION RESULT */}
             {detectionResult && (
@@ -688,24 +559,38 @@ export default function App() {
                 }`}
               >
                 <div className="alert-banner-icon">
-                  {detectionResult.has_rodent ? '🚨' : '✅'}
+                  {detectionResult.has_rodent
+                    ? <AlertTriangle size={22} />
+                    : <CheckCircle2 size={22} />}
                 </div>
                 <div className="alert-banner-content">
                   <h4>{detectionResult.message}</h4>
                   <p>
                     {detectionResult.has_rodent
-                      ? `YOLO identified ${detectionResult.count} rodent(s) in this image with ${detectionResult.confidence}% confidence. Automated alert dispatched to pre-defined email (${contacts.to_email}) and phone (${contacts.to_phone}).`
+                      ? `YOLO identified ${detectionResult.count} rodent(s) in this image with ${detectionResult.confidence}% confidence. ${
+                          detectionResult.alarm_status?.email?.status === 'sent'
+                            ? `An email alert was sent to ${contacts.to_email}.`
+                            : detectionResult.alarm_status?.email?.status === 'error'
+                              ? `Email delivery failed: ${detectionResult.alarm_status.email.detail}`
+                              : 'Email alert was simulated. Configure SMTP to send live emails.'
+                        }`
                       : 'The scanned image is completely clear. No rodents detected.'}
                   </p>
                   <div className="alert-banner-meta">
-                    <span>🕒 Time: {detectionResult.timestamp}</span>
+                    <span>Time: {detectionResult.timestamp}</span>
                     {detectionResult.has_rodent && (
                       <>
-                        <span>📊 Rodents in Image: {detectionResult.count}</span>
-                        <span>🎯 Confidence: {detectionResult.confidence}%</span>
-                        <span>🔊 Siren: Sounded</span>
-                        <span>✉️ Email: Dispatched</span>
-                        <span>📱 SMS: Dispatched</span>
+                        <span>Rodents: {detectionResult.count}</span>
+                        {detectionResult.detections?.length > 0 && (
+                          <span>
+                            Species: {[...new Set(detectionResult.detections.map((d) =>
+                              d.class === 'Rodent (Mouse/Rat)' ? 'Rodent' : (d.class || 'Rodent')
+                            ))].join(', ')}
+                          </span>
+                        )}
+                        <span>Confidence: {detectionResult.confidence}%</span>
+                        <span>Siren: Activated</span>
+                        <span>Email: {detectionResult.alarm_status?.email?.status || 'Not reported'}</span>
                       </>
                     )}
                   </div>
@@ -735,69 +620,64 @@ export default function App() {
           </div>
         </div>
 
-        {/* Right Column: Rodent Detections Bar Chart */}
+        {/* Detection frequency */}
         <div className="card">
           <div className="card-header">
             <h2>
               <BarChart3 size={18} />
-              Rodents Detected Chart
+              Detection frequency
             </h2>
-            <span style={{ fontSize: '0.8rem', color: '#64748b' }}>Frequency by Time</span>
+            <div className="chart-toggle" role="group" aria-label="Detection frequency interval">
+              <button
+                type="button"
+                className={chartMode === 'hourly' ? 'active' : ''}
+                aria-pressed={chartMode === 'hourly'}
+                onClick={() => setChartMode('hourly')}
+              >
+                <Clock3 size={14} /> By hour
+              </button>
+              <button
+                type="button"
+                className={chartMode === 'daily' ? 'active' : ''}
+                aria-pressed={chartMode === 'daily'}
+                onClick={() => setChartMode('daily')}
+              >
+                <CalendarDays size={14} /> By date
+              </button>
+            </div>
           </div>
 
           <div className="card-body">
-            <p style={{ fontSize: '0.85rem', color: '#64748b', marginBottom: '14px' }}>
-              Visual bar chart representing total rodent intrusions recorded across time intervals:
+            <p className="chart-caption">
+              Rodents detected {chartMode === 'hourly' ? 'in the last 24 hours' : 'over the last 7 days'}.
             </p>
 
             <div className="chart-box">
-              <div className="bar-chart-visual">
-                {(stats.hourly_chart || []).map((col, index) => {
+              <div className={`bar-chart-visual ${chartMode}`}>
+                {chartData.map((col, index) => {
                   const heightPercent =
                     maxChartCount > 0 ? Math.round((col.count / maxChartCount) * 100) : 0;
                   return (
-                    <div key={index} className="bar-column">
+                    <div key={col.label} className="bar-column" title={`${col.title || col.label}: ${col.count} rodent(s)`}>
                       <div
                         className="bar-fill"
                         style={{
-                          height: `${Math.max(6, heightPercent)}%`,
-                          background:
-                            col.count > 0
-                              ? 'linear-gradient(180deg, #ef4444 0%, #dc2626 100%)'
-                              : '#e2e8f0'
+                          height: `${Math.max(4, heightPercent)}%`
                         }}
                       >
                         {col.count > 0 && <span className="bar-value">{col.count}</span>}
                       </div>
-                      <span className="bar-label">{col.hour}</span>
+                      <span className="bar-label">{col.label}</span>
                     </div>
                   );
                 })}
               </div>
             </div>
 
-            <div
-              style={{
-                marginTop: '18px',
-                padding: '12px',
-                background: '#f8fafc',
-                borderRadius: '8px',
-                border: '1px solid #e2e8f0',
-                fontSize: '0.85rem'
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px' }}>
-                <span style={{ color: '#64748b' }}>Total Rodents Detected:</span>
-                <strong>{stats.total_detected}</strong>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px' }}>
-                <span style={{ color: '#64748b' }}>Recorded Incidents:</span>
-                <strong>{history.length}</strong>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span style={{ color: '#64748b' }}>Total Scans Executed:</span>
-                <strong>{stats.total_scans}</strong>
-              </div>
+            <div className="frequency-summary">
+              <div><span>Total rodents</span><strong>{stats.total_detected}</strong></div>
+              <div><span>Incidents</span><strong>{history.length}</strong></div>
+              <div><span>Scans</span><strong>{stats.total_scans}</strong></div>
             </div>
           </div>
         </div>
@@ -808,7 +688,7 @@ export default function App() {
         <div className="card-header">
           <h2>
             <History size={18} />
-            Rodent Detection History & Time Log
+            Incident history
           </h2>
 
           <div style={{ display: 'flex', gap: '8px' }}>
@@ -830,7 +710,7 @@ export default function App() {
                   <th>Confidence</th>
                   <th>Time When Detected</th>
                   <th>Source</th>
-                  <th>Alarm Sent To</th>
+                  <th>Email Sent To</th>
                   <th>Evidence Snapshot</th>
                 </tr>
               </thead>
@@ -841,7 +721,7 @@ export default function App() {
                       <td style={{ fontFamily: 'monospace', fontWeight: '600' }}>{item.id}</td>
                       <td>
                         <span className="status-badge danger">
-                          🚨 {item.status || 'Rodent Detected!'}
+                          {item.status || 'Rodent detected'}
                         </span>
                       </td>
                       <td>
@@ -853,8 +733,7 @@ export default function App() {
                       </td>
                       <td>{item.source || 'Photo'}</td>
                       <td style={{ fontSize: '0.8rem', color: '#475569' }}>
-                        <div>✉️ {item.alarm_sent_to?.email || contacts.to_email}</div>
-                        <div>📱 {item.alarm_sent_to?.phone || contacts.to_phone}</div>
+                        <div>{item.alarm_sent_to?.email || contacts.to_email}</div>
                       </td>
                       <td>
                         {item.snapshot ? (
@@ -875,7 +754,7 @@ export default function App() {
                 ) : (
                   <tr>
                     <td colSpan={8} className="empty-state">
-                      No rodent detections recorded yet. Upload your photo or start webcam above!
+                      No rodent detections recorded yet. Upload an image to start.
                     </td>
                   </tr>
                 )}
@@ -890,7 +769,7 @@ export default function App() {
         <div className="modal-backdrop">
           <div className="modal-dialog contacts-modal">
             <div className="modal-header">
-              <h3 style={{ fontSize: '1.1rem', fontWeight: '600' }}>Edit Pre-defined Alarm Contacts</h3>
+              <h3 style={{ fontSize: '1.1rem', fontWeight: '600' }}>Configure Email Alerts</h3>
               <button
                 onClick={() => setIsEditModalOpen(false)}
                 style={{
@@ -908,7 +787,7 @@ export default function App() {
             <form onSubmit={handleSaveContacts}>
               <div className="modal-body">
                 <p style={{ fontSize: '0.85rem', color: '#64748b', marginBottom: '16px' }}>
-                  Update your contact details and alert credentials below. Scroll this panel to reach all settings. Settings are saved to the local <code>alert_config.json</code> file.
+                Set the recipient and Gmail App Password. The sender account is fixed in the backend.
                 </p>
 
                 <div className="form-group">
@@ -923,35 +802,23 @@ export default function App() {
                   <small style={{ color: '#64748b', fontSize: '0.78rem' }}>Where rodent emergency alerts will be delivered.</small>
                 </div>
 
-                <div className="form-group">
-                  <label>Receiving Phone Number (for SMS)</label>
-                  <input
-                    type="tel"
-                    value={editPhone}
-                    onChange={(e) => setEditPhone(e.target.value)}
-                    className="form-control"
-                    placeholder="e.g. +91 9876543210"
-                  />
-                </div>
-
                 <div style={{ margin: '16px 0', borderTop: '1px solid #e2e8f0', paddingTop: '14px' }}>
                   <h4 style={{ fontSize: '0.9rem', color: '#1e293b', marginBottom: '10px' }}>
-                    ✉️ Live Gmail SMTP Sending Setup
+                    Live Gmail SMTP configuration
                   </h4>
 
                   <div className="form-group">
-                    <label>Sending Gmail Account</label>
+                    <label>Fixed Sending Gmail Account</label>
                     <input
                       type="email"
-                      value={editSmtpUser}
-                      onChange={(e) => setEditSmtpUser(e.target.value)}
+                      value={contacts.smtp_user}
                       className="form-control"
-                      placeholder="you@example.com"
+                      readOnly
                     />
                   </div>
 
                   <div className="form-group">
-                    <label>Gmail 16-Character App Password (Optional for live delivery)</label>
+                    <label>Gmail 16-Character App Password</label>
                     <input
                       type="password"
                       value={editSmtpPassword}
@@ -960,74 +827,11 @@ export default function App() {
                       placeholder="e.g. abcd efgh ijkl mnop"
                     />
                     <small style={{ color: '#64748b', fontSize: '0.78rem', display: 'block', marginTop: '4px' }}>
-                      Generated from Google Account -&gt; Security -&gt; 2-Step Verification -&gt; App Passwords.
+                      Paste it here. Create it from Google Account -&gt; Security -&gt; 2-Step Verification -&gt; App Passwords.
                     </small>
                   </div>
                 </div>
 
-                <div style={{ margin: '16px 0', borderTop: '1px solid #e2e8f0', paddingTop: '14px' }}>
-                  <h4 style={{ fontSize: '0.9rem', color: '#1e293b', marginBottom: '8px' }}>
-                    WhatsApp Alerts with Twilio
-                  </h4>
-                  <div style={{ fontSize: '0.8rem', color: '#334155', background: '#f8fafc', padding: '10px', borderRadius: '6px', border: '1px solid #e2e8f0', marginBottom: '12px' }}>
-                    <ol style={{ margin: '6px 0 0 18px', padding: 0 }}>
-                      <li>Activate the <a href="https://www.twilio.com/console/sms/whatsapp/sandbox" target="_blank" rel="noopener noreferrer">Twilio WhatsApp Sandbox</a>. Follow its join instructions and send its <code>join ...</code> code to <strong>+1 415 523 8886</strong> from your WhatsApp account.</li>
-                      <li>The Sandbox is for testing only. Your WhatsApp number must join the Sandbox; join access expires after three days.</li>
-                      <li>Enter your recipient number, Twilio Account SID and Auth Token, and sender. For the Sandbox, sender is <code>whatsapp:+14155238886</code>.</li>
-                      <li>Save settings and use <strong>Test WhatsApp Alert</strong>. Test within 24 hours after joining; outside that window, WhatsApp requires an approved message template.</li>
-                    </ol>
-                  </div>
-
-                  <div className="form-group">
-                    <label>WhatsApp Recipient Number (with country code)</label>
-                    <input
-                      type="tel"
-                      value={editWhatsappPhone}
-                      onChange={(e) => setEditWhatsappPhone(e.target.value)}
-                      className="form-control"
-                      placeholder="e.g. +15551234567"
-                    />
-                  </div>
-
-                  <div className="form-group">
-                    <label>Twilio Account SID</label>
-                    <input
-                      type="text"
-                      value={editTwilioAccountSid}
-                      onChange={(e) => setEditTwilioAccountSid(e.target.value)}
-                      className="form-control"
-                      placeholder="AC..."
-                    />
-                  </div>
-
-                  <div className="form-group">
-                    <label>Twilio Auth Token</label>
-                    <input
-                      type="password"
-                      value={editTwilioAuthToken}
-                      onChange={(e) => setEditTwilioAuthToken(e.target.value)}
-                      className="form-control"
-                      placeholder={contacts.has_twilio_auth_token ? 'Saved; leave blank to keep current token' : 'Paste your Twilio Auth Token'}
-                      autoComplete="new-password"
-                    />
-                    <small style={{ color: '#64748b', fontSize: '0.78rem' }}>
-                      {contacts.has_twilio_auth_token
-                        ? 'A token is already saved. Leave this blank to keep it.'
-                        : 'Stored only in the local backend config; never commit or share it.'}
-                    </small>
-                  </div>
-
-                  <div className="form-group">
-                    <label>Twilio WhatsApp Sender</label>
-                    <input
-                      type="text"
-                      value={editTwilioWhatsappFrom}
-                      onChange={(e) => setEditTwilioWhatsappFrom(e.target.value)}
-                      className="form-control"
-                      placeholder="whatsapp:+14155238886"
-                    />
-                  </div>
-                </div>
               </div>
 
               <div className="modal-footer">

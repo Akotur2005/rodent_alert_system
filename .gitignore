@@ -9,3 +9,14 @@ __pycache__/
 
 alert_config.json
 detection_history.json
+pyrefly.toml
+backend/stage1_dataset/
+backend/stage1_clean/
+backend/stage2_dataset/
+backend/stage2_dataset_tmp/
+backend/stage2_dataset_wide/
+backend/stage2_dataset_outliers/
+backend/stage2_dataset_curated_trash/
+backend/runs/
+backend/weights/
+backend/*.pt

@@ -1,0 +1,12 @@
+.git
+__pycache__
+*.py[cod]
+alert_config.json
+detection_history.json
+stage1_dataset/
+stage1_clean/
+stage2_dataset/
+stage2_dataset_*/
+stage2_dataset_tmp/
+runs/
+weights/
